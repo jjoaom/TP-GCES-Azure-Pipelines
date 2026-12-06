@@ -1,2 +1,15 @@
-__pycache__/
-*.py[cod]
+# Gradle
+.gradle/
+build/
+.kotlin/
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDE e sistema operacional
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Artefatos de entrega
+*.tar
+*.zip

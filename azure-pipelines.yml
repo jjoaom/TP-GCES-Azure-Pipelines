@@ -1,4 +1,12 @@
 trigger:
+  batch: true
+  branches:
+    include:
+      - main
+      - master
+
+pr:
+  autoCancel: true
   branches:
     include:
       - main
@@ -8,26 +16,188 @@ pool:
   vmImage: ubuntu-latest
 
 variables:
-  pythonVersion: "3.12"
-  imageRepository: "tp-gces-task-api"
+  javaVersion: "21"
+  imageName: "tp-gces-task-api"
+  imageTag: "$(Build.SourceVersion)"
+  port: "8080"
+  GRADLE_USER_HOME: "$(Pipeline.Workspace)/.gradle"
 
-steps:
-  - task: UsePythonVersion@0
-    inputs:
-      versionSpec: "$(pythonVersion)"
-    displayName: "Use Python $(pythonVersion)"
+stages:
+  - stage: Commit
+    displayName: "Etapa 1 - Commit: build, testes unitarios e de integracao"
+    jobs:
+      - job: BuildAndTest
+        displayName: "Build e testes automatizados"
+        steps:
+          - checkout: self
 
-  - script: |
-      python -m compileall -q src tests
-      PYTHONPATH=src python -m unittest discover -s tests -v
-    displayName: "Build and run unit, integration, and acceptance tests"
+          - script: |
+              if [ -z "${JAVA_HOME_21_X64:-}" ]; then
+                echo "JDK 21 nao encontrado no agente (JAVA_HOME_21_X64 vazio)." >&2
+                exit 1
+              fi
+              echo "##vso[task.setvariable variable=JAVA_HOME]$JAVA_HOME_21_X64"
+              echo "##vso[task.prependpath]$JAVA_HOME_21_X64/bin"
+              java -version
+            displayName: "Configurar JDK $(javaVersion)"
 
-  - task: Docker@2
-    displayName: "Build and publish Docker image"
-    inputs:
-      containerRegistry: "$(dockerRegistryServiceConnection)"
-      repository: "$(imageRepository)"
-      command: "buildAndPush"
-      Dockerfile: "$(Build.SourcesDirectory)/Dockerfile"
-      tags: |
-        $(Build.SourceVersion)
+          - task: Cache@2
+            displayName: "Restaurar cache do Gradle"
+            inputs:
+              key: 'gradle | "$(Agent.OS)" | gradle.properties | build.gradle.kts | settings.gradle.kts'
+              restoreKeys: |
+                gradle | "$(Agent.OS)"
+              path: "$(GRADLE_USER_HOME)"
+
+          - script: |
+              chmod +x gradlew scripts/*.sh
+              ./gradlew --no-daemon --console=plain clean test jacocoTestReport \
+                jacocoTestCoverageVerification bootJar
+            displayName: "Compilar, testar e verificar cobertura"
+
+          - task: PublishTestResults@2
+            displayName: "Publicar resultados dos testes"
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: "JUnit"
+              testResultsFiles: "$(System.DefaultWorkingDirectory)/build/test-results/test/*.xml"
+              failTaskOnFailedTests: true
+              testRunTitle: "Commit - unitarios e integracao"
+
+          - task: PublishCodeCoverageResults@2
+            displayName: "Publicar cobertura de codigo"
+            condition: succeededOrFailed()
+            inputs:
+              summaryFileLocation: "$(System.DefaultWorkingDirectory)/build/reports/jacoco/test/jacocoTestReport.xml"
+              pathToSources: "$(System.DefaultWorkingDirectory)/src/main/kotlin"
+              reportDirectory: "$(System.DefaultWorkingDirectory)/build/reports/jacoco/test/html"
+
+          - script: |
+              docker build -t "$(imageName):$(imageTag)" .
+              docker save -o "$(Build.ArtifactStagingDirectory)/task-api-image.tar" "$(imageName):$(imageTag)"
+            displayName: "Empacotar imagem Docker"
+
+          - task: PublishPipelineArtifact@1
+            displayName: "Publicar imagem como artefato"
+            inputs:
+              targetPath: "$(Build.ArtifactStagingDirectory)/task-api-image.tar"
+              artifact: "task-api-image"
+              publishLocation: "pipeline"
+
+  - stage: Acceptance
+    displayName: "Etapa 2 - Teste de Aceitacao"
+    dependsOn: Commit
+    condition: succeeded()
+    jobs:
+      - job: AcceptanceTests
+        displayName: "Teste de aceitacao automatizado"
+        steps:
+          - checkout: self
+
+          - script: |
+              if [ -z "${JAVA_HOME_21_X64:-}" ]; then
+                echo "JDK 21 nao encontrado no agente (JAVA_HOME_21_X64 vazio)." >&2
+                exit 1
+              fi
+              echo "##vso[task.setvariable variable=JAVA_HOME]$JAVA_HOME_21_X64"
+              echo "##vso[task.prependpath]$JAVA_HOME_21_X64/bin"
+              java -version
+            displayName: "Configurar JDK $(javaVersion)"
+
+          - task: Cache@2
+            displayName: "Restaurar cache do Gradle"
+            inputs:
+              key: 'gradle | "$(Agent.OS)" | gradle.properties | build.gradle.kts | settings.gradle.kts'
+              restoreKeys: |
+                gradle | "$(Agent.OS)"
+              path: "$(GRADLE_USER_HOME)"
+
+          - task: DownloadPipelineArtifact@2
+            displayName: "Baixar a imagem gerada na etapa de commit"
+            inputs:
+              artifactName: "task-api-image"
+              targetPath: "$(Pipeline.Workspace)/image"
+
+          - script: |
+              chmod +x gradlew scripts/*.sh
+              IMAGE_TAR="$(Pipeline.Workspace)/image/task-api-image.tar" \
+              IMAGE="$(imageName)" \
+              TAG="$(imageTag)" \
+              PORT="$(port)" \
+              BUILD=0 \
+              ./scripts/deploy.sh
+            displayName: "Implantar o container para o teste de aceitacao"
+
+          - script: |
+              TASK_API_BASE_URL="http://127.0.0.1:$(port)" \
+              ./gradlew --no-daemon --console=plain acceptanceTest
+            displayName: "Executar testes de aceitacao"
+
+          - task: PublishTestResults@2
+            displayName: "Publicar resultados do teste de aceitacao"
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: "JUnit"
+              testResultsFiles: "$(System.DefaultWorkingDirectory)/build/test-results/acceptanceTest/*.xml"
+              failTaskOnFailedTests: true
+              testRunTitle: "Aceitacao - fluxo do usuario"
+
+          - script: docker rm -f tp-gces-task-api >/dev/null 2>&1 || true
+            displayName: "Remover container de aceitacao"
+            condition: always()
+
+  - stage: Release
+    displayName: "Etapa 3 - Lancamento: entrega do sistema"
+    dependsOn: Acceptance
+    condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
+    jobs:
+      - deployment: Deploy
+        displayName: "Entrega da aplicacao"
+        environment: "production"
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - task: DownloadPipelineArtifact@2
+                  displayName: "Baixar a imagem aprovada na aceitacao"
+                  inputs:
+                    artifactName: "task-api-image"
+                    targetPath: "$(Pipeline.Workspace)/image"
+
+                - script: |
+                    chmod +x scripts/*.sh
+                    IMAGE_TAR="$(Pipeline.Workspace)/image/task-api-image.tar" \
+                    IMAGE="$(imageName)" \
+                    TAG="$(imageTag)" \
+                    PORT="$(port)" \
+                    BUILD=0 \
+                    "$(Build.SourcesDirectory)/scripts/deploy.sh"
+                  displayName: "Implantar com scripts/deploy.sh"
+
+                - script: |
+                    TASK_API_BASE_URL="http://127.0.0.1:$(port)" \
+                    "$(Build.SourcesDirectory)/scripts/smoke_test.sh"
+                  displayName: "Smoke test da entrega"
+
+                - script: |
+                    {
+                      echo "## Entrega"
+                      echo ""
+                      echo "| Item | Valor |"
+                      echo "| --- | --- |"
+                      echo "| Imagem | \`$(imageName):$(imageTag)\` |"
+                      echo "| Commit | \`$(Build.SourceVersion)\` |"
+                      echo "| URL | http://localhost:$(port) |"
+                      echo "| Build | [$(Build.BuildId)]($(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)) |"
+                      echo ""
+                      echo "O container de demonstracao foi executado no agente do Azure Pipelines."
+                      echo "Para manter a aplicacao em execucao, rode \`./scripts/deploy.sh\` em um host com Docker."
+                    } > "$(Agent.TempDirectory)/summary.md"
+                    echo "##vso[task.uploadsummary]$(Agent.TempDirectory)/summary.md"
+                  displayName: "Publicar sumario da entrega"
+
+                - script: docker rm -f tp-gces-task-api >/dev/null 2>&1 || true
+                  displayName: "Encerrar container da demonstracao"
+                  condition: always()

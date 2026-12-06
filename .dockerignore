@@ -1,0 +1,11 @@
+.git
+.github
+.gradle
+build
+.venv
+venv
+docs
+scripts
+*.md
+*.zip
+*.tar

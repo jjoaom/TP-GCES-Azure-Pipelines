@@ -1,86 +1,96 @@
-# Trabalho Prático 1 — Gerenciamento de Configuração e Evolução de Software
+# TP-GCES-Azure-Pipelines
 
-Este repositório contém uma API simples de gerenciamento de tarefas, usada como
-base para aplicar build automatizado, testes, empacotamento Docker e integração
-contínua/entrega contínua. A aplicação usa somente a biblioteca padrão do
-Python e mantém os dados em memória (eles são perdidos ao reiniciar o serviço).
+Trabalho Prático 1 da disciplina **Gerência de Configuração e Evolução de Software**.
 
-## Requisitos
+API de tarefas em Kotlin usada para demonstrar build automatizado, testes em três
+níveis e entrega contínua com Azure Pipelines.
 
-- Python 3.12 ou Docker.
-- Para publicar a imagem pelo Azure Pipelines, um Docker Registry service
-  connection configurado no projeto com o nome `dockerRegistryServiceConnection`.
+# Stack
 
-## Executar e testar localmente
+[![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/docs/home.html)
+[![Spring Boot](https://img.shields.io/badge/Spring_Boot-6DB33F?logo=springboot&logoColor=white)](https://docs.spring.io/spring-boot/)
+[![Gradle](https://img.shields.io/badge/Gradle-02303A?logo=gradle&logoColor=white)](https://docs.gradle.org/current/userguide/userguide.html)
+[![JUnit 5](https://img.shields.io/badge/JUnit_5-25A162?logo=junit5&logoColor=white)](https://junit.org/junit5/)
+[![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/)
+[![Azure Pipelines](https://img.shields.io/badge/Azure_Pipelines-2560E0?logo=azurepipelines&logoColor=white)](https://learn.microsoft.com/azure/devops/pipelines/)
+
+## Integrantes
+
+- Bruna Lopes de Souza
+- David Dias Pinto
+- Débora Campos SigaudD
+- Djair Augusto Galdino Soares
+- João Marcos de Aquino Gonçalves
+- Pedro Teodoro Castro Valadares
+- Samuel Lincoln de Oliveira Gomes
+
+## Professor
+
+- Diego Augusto de Faria Barros
+
+# Como rodar a aplicação
+
+## Local
+
+Pré-requisito: JDK 21.
 
 ```sh
-PYTHONPATH=src python -m task_api
+./gradlew bootRun
 ```
 
-A API fica disponível em `http://localhost:8000`.
+A aplicação fica em <http://localhost:8080>. Para usar outra porta:
 
 ```sh
-PYTHONPATH=src python -m unittest discover -s tests -v
-python -m compileall -q src tests
+PORT=9090 ./gradlew bootRun
 ```
 
-Rotas: `GET /health`, `GET /tasks`, `POST /tasks` com `{"title":"..."}` e
-`POST /tasks/{id}/complete`.
+No Windows (PowerShell):
 
-Para criar e executar o container local:
+```powershell
+$env:PORT="9090"; ./gradlew.bat bootRun
+```
+
+## Docker
 
 ```sh
 ./scripts/deploy.sh
 ```
 
-O script aceita `PORT`, `IMAGE` e `CONTAINER_NAME` como variáveis de ambiente.
+O script constrói a imagem, sobe o container, aguarda o health check e imprime a
+URL. Para encerrar: `docker rm -f tp-gces-task-api`.
 
-## Plano básico de gerenciamento de configuração
+# Endpoints
 
-- **Itens de configuração:** código em `src/`, testes em `tests/`, `Dockerfile`,
-  `azure-pipelines.yml` e documentação.
-- **Controle de versão:** manter `main` como linha principal; integrar mudanças
-  por pull request revisada. Usar branches curtas por funcionalidade/correção.
-- **Identificação e mudanças:** relacionar cada alteração a uma issue, manter
-  commits pequenos e descritivos e registrar decisões relevantes no pull
-  request. Revisar código e testes antes do merge.
-- **Build e verificação:** compilar os módulos e executar os testes unitários,
-  de integração e de aceitação antes da publicação.
-- **Baseline e lançamento:** cada imagem publicada recebe a identificação do
-  commit (`Build.SourceVersion`); associar versões de entrega a tags Git e
-  manter o histórico do pipeline como registro de build.
-- **Responsabilidades:** equipe mantém o código, testes e documentação; a
-  pessoa responsável pela integração verifica a pipeline e a publicação.
-  Configurar as permissões e credenciais do registry no Azure DevOps, não no
-  repositório.
+| Método | Rota | Descrição |
+| --- | --- | --- |
+| `GET` | `/` | Página web de tarefas |
+| `GET` | `/health` | Health check |
+| `GET` | `/tasks` | Lista as tarefas |
+| `POST` | `/tasks` | Cria uma tarefa com `{"title": "..."}` |
+| `POST` | `/tasks/{id}/complete` | Conclui uma tarefa |
 
-## Pipeline e entrega
+# Testes
 
-`azure-pipelines.yml` é acionado em commits para `main` ou `master`. Ele compila
-o projeto, executa a suite de testes e, se tudo passar, constrói e publica a
-imagem Docker no registry associado ao service connection. A imagem pode então
-ser executada em qualquer host Docker. O identificador publicado é o SHA do
-commit que originou a build.
+```sh
+# unitários, integração e gate de cobertura (80%)
+./gradlew check
 
-Configure no Azure DevOps uma conexão de serviço do tipo Docker Registry chamada
-`dockerRegistryServiceConnection` e autorize o pipeline a usá-la. A pipeline
-realiza a entrega da imagem; o script `scripts/deploy.sh` demonstra a execução
-do container localmente. Não coloque credenciais no YAML ou no repositório.
+# aceitação, com a aplicação em execução
+TASK_API_BASE_URL=http://127.0.0.1:8080 ./gradlew acceptanceTest
 
-## Estrutura
-
-```text
-src/task_api/      API, modelo, validação, serviço, repositório e servidor
-tests/             testes unitários, de integração e de aceitação
-scripts/deploy.sh  exemplo de implantação local com Docker
-Dockerfile         imagem executável da aplicação
-azure-pipelines.yml build, testes e publicação automatizados
+# smoke test após o deploy
+./scripts/smoke_test.sh
 ```
 
-## Apresentação e entregáveis do grupo
+# Pipeline
 
-Use este projeto como ponto de partida para elaborar o plano completo no modelo
-fornecido pela disciplina, preparar os slides em PDF e registrar as lições
-aprendidas. O grupo ainda deve adequar o documento ao processo realmente usado,
-escolher/configurar seu registry e enviar o plano, o repositório compactado, o
-script de implantação e os slides conforme as instruções da disciplina.
+O `azure-pipelines.yml` roda em commits para `main`/`master` e em pull requests:
+
+1. **Commit** — compila, roda testes unitários e de integração, publica a
+   cobertura e gera a imagem Docker.
+2. **Aceitação** — sobe o container e roda os testes de aceitação contra ele.
+3. **Lançamento** — entrega a mesma imagem no environment `production` e executa
+   o smoke test.
+
+O passo a passo para configurar o Azure DevOps está em
+[docs/azure-devops-setup.md](docs/azure-devops-setup.md).

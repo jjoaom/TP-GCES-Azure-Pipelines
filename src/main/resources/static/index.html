@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Task API</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7fb;
+      --surface: #ffffff;
+      --text: #1c2430;
+      --muted: #5b6778;
+      --accent: #2563eb;
+      --accent-strong: #1d4ed8;
+      --border: #dbe1ea;
+      --done: #15803d;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --surface: #1e293b;
+        --text: #e2e8f0;
+        --muted: #94a3b8;
+        --accent: #60a5fa;
+        --accent-strong: #3b82f6;
+        --border: #334155;
+        --done: #4ade80;
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: start center;
+      padding: 2.5rem 1rem;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+
+    main {
+      width: min(46rem, 100%);
+    }
+
+    header { margin-bottom: 1.5rem; }
+
+    h1 {
+      margin: 0 0 0.35rem;
+      font-size: clamp(1.6rem, 4vw, 2.2rem);
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    form {
+      display: flex;
+      gap: 0.6rem;
+      margin-bottom: 1.25rem;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      padding: 0.7rem 0.85rem;
+      border: 1px solid var(--border);
+      border-radius: 0.6rem;
+      background: var(--surface);
+      color: inherit;
+      font: inherit;
+    }
+
+    input[type="text"]:focus-visible,
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    button {
+      padding: 0.7rem 1rem;
+      border: 0;
+      border-radius: 0.6rem;
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:hover { background: var(--accent-strong); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 0.6rem;
+    }
+
+    li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.85rem 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 0.7rem;
+    }
+
+    li.completed .title {
+      color: var(--muted);
+      text-decoration: line-through;
+    }
+
+    .title { overflow-wrap: anywhere; }
+
+    .empty, .error {
+      padding: 1rem;
+      border-radius: 0.7rem;
+      border: 1px dashed var(--border);
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .error {
+      border-style: solid;
+      border-color: #dc2626;
+      color: #dc2626;
+      margin-bottom: 1rem;
+    }
+
+    .complete-button {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--done);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .complete-button:hover { background: transparent; border-color: var(--done); }
+
+    footer {
+      margin-top: 1.5rem;
+      color: var(--muted);
+      font-size: 0.8rem;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Task API</h1>
+      <p class="subtitle">Trabalho Prático 1 — Gerência de Configuração e Evolução de Software</p>
+    </header>
+
+    <div id="error" class="error" role="alert" hidden></div>
+
+    <form id="task-form" autocomplete="off">
+      <label for="title" class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);">Nova tarefa</label>
+      <input id="title" name="title" type="text" maxlength="120" placeholder="Descreva uma tarefa..." required>
+      <button type="submit" id="submit">Adicionar</button>
+    </form>
+
+    <ul id="tasks" aria-live="polite"></ul>
+
+    <footer>API em <code>/health</code>, <code>/tasks</code> e <code>/tasks/{id}/complete</code></footer>
+  </main>
+
+  <script>
+    const list = document.querySelector("#tasks");
+    const form = document.querySelector("#task-form");
+    const input = document.querySelector("#title");
+    const submit = document.querySelector("#submit");
+    const errorBox = document.querySelector("#error");
+
+    function showError(message) {
+      errorBox.textContent = message;
+      errorBox.hidden = false;
+    }
+
+    function clearError() {
+      errorBox.hidden = true;
+      errorBox.textContent = "";
+    }
+
+    async function request(path, options = {}) {
+      const response = await fetch(path, options);
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(body.error || `Erro HTTP ${response.status}`);
+      }
+      return body;
+    }
+
+    function render(tasks) {
+      list.replaceChildren();
+      if (tasks.length === 0) {
+        const empty = document.createElement("li");
+        empty.className = "empty";
+        empty.textContent = "Nenhuma tarefa ainda. Adicione a primeira.";
+        list.append(empty);
+        return;
+      }
+
+      for (const task of tasks) {
+        const item = document.createElement("li");
+        item.className = task.completed ? "completed" : "";
+
+        const title = document.createElement("span");
+        title.className = "title";
+        title.textContent = task.title;
+        item.append(title);
+
+        if (!task.completed) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "complete-button";
+          button.textContent = "Concluir";
+          button.addEventListener("click", () => complete(task.id, button));
+          item.append(button);
+        }
+
+        list.append(item);
+      }
+    }
+
+    async function load() {
+      try {
+        render(await request("/tasks"));
+      } catch (error) {
+        showError(error.message);
+      }
+    }
+
+    async function complete(id, button) {
+      button.disabled = true;
+      try {
+        await request(`/tasks/${encodeURIComponent(id)}/complete`, { method: "POST" });
+        await load();
+      } catch (error) {
+        showError(error.message);
+        button.disabled = false;
+      }
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const title = input.value.trim();
+      if (!title) return;
+
+      submit.disabled = true;
+      clearError();
+      try {
+        await request("/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title }),
+        });
+        input.value = "";
+        await load();
+      } catch (error) {
+        showError(error.message);
+      } finally {
+        submit.disabled = false;
+        input.focus();
+      }
+    });
+
+    load();
+  </script>
+</body>
+</html>
