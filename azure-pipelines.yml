@@ -1,0 +1,33 @@
+trigger:
+  branches:
+    include:
+      - main
+      - master
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  pythonVersion: "3.12"
+  imageRepository: "tp-gces-task-api"
+
+steps:
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: "$(pythonVersion)"
+    displayName: "Use Python $(pythonVersion)"
+
+  - script: |
+      python -m compileall -q src tests
+      PYTHONPATH=src python -m unittest discover -s tests -v
+    displayName: "Build and run unit, integration, and acceptance tests"
+
+  - task: Docker@2
+    displayName: "Build and publish Docker image"
+    inputs:
+      containerRegistry: "$(dockerRegistryServiceConnection)"
+      repository: "$(imageRepository)"
+      command: "buildAndPush"
+      Dockerfile: "$(Build.SourcesDirectory)/Dockerfile"
+      tags: |
+        $(Build.SourceVersion)
